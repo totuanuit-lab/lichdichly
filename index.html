@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#eef2e8">
+<title>Lịch Dịch Lý</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:#eef2e8;color:#2b2410;font:16px/1.5 "Segoe UI",Arial,sans-serif}
+main{width:100%;max-width:460px;background:#fffdf5;border:1px solid #d9cf9f;border-radius:10px;padding:24px 20px}
+h1{margin:0 0 4px;font-size:22px;color:#1957a6}h2{margin:14px 0 6px;font-size:16px}p{margin:6px 0}
+textarea,input{width:100%;font:inherit;padding:10px;border:1px solid #b9ab74;border-radius:6px;background:#fff;color:inherit}
+textarea{font:12px/1.4 Consolas,monospace;word-break:break-all;resize:vertical}
+input.pin{text-align:center;font-size:24px;letter-spacing:8px;margin:6px 0}
+button{font:inherit;min-height:46px;padding:8px 16px;border-radius:6px;border:1px solid #1957a6;background:#fff;color:#1957a6;cursor:pointer}
+button.c{background:#1957a6;color:#fff;font-weight:600;width:100%;margin-top:10px}button:disabled{opacity:.5;cursor:default}
+button.l{border:none;background:none;text-decoration:underline;font-size:14px;padding:6px 0;min-height:40px}
+.h{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}.h button{flex:1}.loi{color:#a02020;font-weight:600;min-height:1.5em}.nho{font-size:13.5px;color:#5d5434}.vt{font:700 20px Consolas,monospace;letter-spacing:2px}
+</style></head><body>
+<main><h1>Lịch Dịch Lý</h1><div id="ct"><p>Đang mở…</p></div><p class="loi" id="loi" role="alert"></p></main>
+<script>
+"use strict";
+(()=>{
+/* Mat ma dung chung cho vo web va cong cu quan tri — chi dung WebCrypto co san cua trinh duyet */
+const MM=(()=>{
+  const S=crypto.subtle, te=new TextEncoder(), td=new TextDecoder("utf-8",{ignoreBOM:true});
+  const b64=u=>{ let r=""; for(let i=0;i<u.length;i+=0x8000) r+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(r); };
+  const un64=t=>{ const s=atob(t), u=new Uint8Array(s.length); for(let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; };
+  const b64u=u=>b64(u).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  const un64u=t=>un64(t.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((t.length+3)%4));
+  const nn=n=>crypto.getRandomValues(new Uint8Array(n));
+  const noi=(...a)=>{ const r=new Uint8Array(a.reduce((s,x)=>s+x.length,0)); let i=0; a.forEach(x=>{ r.set(x,i); i+=x.length; }); return r; };
+  const hex=u=>[...u].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const bam=async u=>new Uint8Array(await S.digest("SHA-256",u));
+  const khoaAES=async k=>k instanceof CryptoKey?k:S.importKey("raw",k,"AES-GCM",false,["encrypt","decrypt"]);
+  const dong=async(k,u,aad)=>{ const iv=nn(12); return noi(iv,new Uint8Array(await S.encrypt({name:"AES-GCM",iv,additionalData:te.encode(aad)},await khoaAES(k),u))); };
+  const mo=async(k,u,aad)=>new Uint8Array(await S.decrypt({name:"AES-GCM",iv:u.subarray(0,12),additionalData:te.encode(aad)},await khoaAES(k),u.subarray(12)));
+  const hkdf=async(raw,salt,info)=>new Uint8Array(await S.deriveBits({name:"HKDF",hash:"SHA-256",salt,info:te.encode(info)},await S.importKey("raw",raw,"HKDF",false,["deriveBits"]),256));
+  const tuMatKhau=async(mk,salt,vong)=>new Uint8Array(await S.deriveBits({name:"PBKDF2",hash:"SHA-256",salt,iterations:vong},await S.importKey("raw",te.encode(mk),"PBKDF2",false,["deriveBits"]),256));
+  const DH={name:"ECDH",namedCurve:"P-256"}, KY={name:"ECDSA",namedCurve:"P-256"}, KYT={name:"ECDSA",hash:"SHA-256"};
+  const taoDH=async()=>{ const k=await S.generateKey(DH,true,["deriveBits"]); return {pub:new Uint8Array(await S.exportKey("raw",k.publicKey)), priv:await S.exportKey("jwk",k.privateKey)}; };
+  const chungDH=async(privJwk,pubRaw)=>new Uint8Array(await S.deriveBits({name:"ECDH",public:await S.importKey("raw",pubRaw,DH,false,[])},await S.importKey("jwk",privJwk,DH,false,["deriveBits"]),256));
+  const taoKy=async()=>{ const k=await S.generateKey(KY,true,["sign","verify"]); const p=await S.exportKey("jwk",k.publicKey); return {pub:{kty:"EC",crv:"P-256",x:p.x,y:p.y}, priv:await S.exportKey("jwk",k.privateKey)}; };
+  const ky=async(privJwk,u)=>new Uint8Array(await S.sign(KYT,await S.importKey("jwk",privJwk,KY,false,["sign"]),u));
+  const kiem=async(pubJwk,sig,u)=>S.verify(KYT,await S.importKey("jwk",pubJwk,KY,false,["verify"]),sig,u);
+  const J=o=>te.encode(JSON.stringify(o)), unJ=u=>JSON.parse(td.decode(u));
+  /* Ma thiet bi: LDL-TB.<id 9 byte | khoa cong khai 65 byte>.<4 ky tu kiem tra> */
+  const maTB=async(id,pub)=>{ const t=b64u(noi(id,pub)); return "LDL-TB."+t+"."+hex(await bam(te.encode(t))).slice(0,4); };
+  const docMaTB=async m=>{ const p=String(m).replace(/\s+/g,"").split("."); if(p.length!==3||p[0]!=="LDL-TB") throw new Error("Đây không phải mã thiết bị (phải bắt đầu bằng LDL-TB.)");
+    if(hex(await bam(te.encode(p[1]))).slice(0,4)!==p[2]) throw new Error("Mã thiết bị bị thiếu hoặc sai ký tự — sao chép lại toàn bộ.");
+    const u=un64u(p[1]); if(u.length!==74) throw new Error("Mã thiết bị sai độ dài."); return {id:u.slice(0,9), pub:u.slice(9)}; };
+  const vanTay=async(id,pub)=>hex(await bam(noi(id,pub))).slice(0,8).toUpperCase().replace(/(....)/,"$1-");
+  const tenO=async id=>b64u((await bam(noi(te.encode("o"),id))).slice(0,12)); // ten o trong cau hinh cong khai: khong lo id
+  /* Ma kich hoat: chi khoa bi mat cua dung thiet bi do mo duoc; co chu ky cua quan tri */
+  const taoMaKH=async(goi,id,pub,kyPriv)=>{ const e=await taoDH(), k=await hkdf(await chungDH(e.priv,pub),id,"ldl-kich-hoat"), hop=noi(e.pub,await dong(k,J(goi),"ldl-kh"));
+    return "LDL-KH."+b64u(noi(await ky(kyPriv,noi(id,hop)),hop)); };
+  const moMaKH=async(ma,id,priv,kyPub)=>{ const t=String(ma).replace(/\s+/g,""); if(!t.startsWith("LDL-KH.")) throw new Error("Đây không phải mã kích hoạt (phải bắt đầu bằng LDL-KH.)");
+    let u; try{ u=un64u(t.slice(7)); }catch(e){ throw new Error("Mã kích hoạt có ký tự lạ — sao chép lại toàn bộ."); }
+    const sig=u.slice(0,64), hop=u.slice(64);
+    if(u.length<200 || !(await kiem(kyPub,sig,noi(id,hop)))) throw new Error("Mã không đúng cho thiết bị này, hoặc bị chép thiếu. Mỗi mã chỉ dùng được trên đúng máy đã xin mã.");
+    try{ return unJ(await mo(await hkdf(await chungDH(priv,hop.slice(0,65)),id,"ldl-kich-hoat"),hop.slice(65),"ldl-kh")); }
+    catch(e){ throw new Error("Mã này cấp cho lần xin mã trước. Hãy gửi mã thiết bị đang hiện cho quản trị để lấy mã mới."); } };
+  return {b64,un64,b64u,un64u,nn,noi,hex,bam,dong,mo,hkdf,tuMatKhau,taoDH,chungDH,taoKy,ky,kiem,J,unJ,te,td,maTB,docMaTB,vanTay,tenO,taoMaKH,moMaKH};
+})();
+
+const PUB={"kty":"EC","crv":"P-256","x":"Xmv3KMAlSGlrkgN2p4jyJP98W_thfjoP79iXz-ZQhkY","y":"khlrYViP41V3d_PcGBxSP74LWZ_eWzxRK5XojY_HHzY"};
+const $=id=>document.getElementById(id);
+const loi=t=>{ const e=$("loi"); if(e) e.textContent=t||""; };
+const ve=h=>{ $("ct").innerHTML=h; loi(""); }; // chi nhan HTML viet san trong tep nay
+if(top!==self){ ve("<p>Trang này không cho nhúng vào trang khác.</p>"); return; }
+if(!window.isSecureContext||!crypto.subtle||!window.indexedDB){ ve("<p>Cần mở app bằng địa chỉ <b>https://</b> trên trình duyệt đời mới (Chrome, Edge, Safari, Firefox).</p>"); return; }
+if(!PUB){ ve("<p>Bản này chưa được đóng gói bằng Công cụ quản trị.</p>"); return; }
+
+/* ---------- IndexedDB ---------- */
+const DB_TEN="ldl:"+location.pathname.replace(/index\.html$/,"");
+let dbp=null;
+const db=()=>dbp||(dbp=new Promise((ok,ko)=>{ const r=indexedDB.open(DB_TEN,1); r.onupgradeneeded=()=>r.result.createObjectStore("k"); r.onsuccess=()=>ok(r.result); r.onerror=()=>ko(r.error); }));
+const gd=async(che,f)=>{ const d=await db(); return new Promise((ok,ko)=>{ const t=d.transaction("k",che), q=f(t.objectStore("k")); t.oncomplete=()=>ok(q&&q.result); t.onerror=t.onabort=()=>ko(t.error||new Error("Không ghi được bộ nhớ trình duyệt")); }); };
+const lay=k=>gd("readonly",s=>s.get(k)), ghi=(k,v)=>gd("readwrite",s=>s.put(v,k)), xoa=(...k)=>gd("readwrite",s=>{ k.forEach(x=>s.delete(x)); });
+
+/* ---------- Cau hinh cong khai (co chu ky quan tri) ---------- */
+const docCH=async v=>{ if(!v||!(await MM.kiem(PUB,MM.un64u(v.s),MM.te.encode(v.d)))) throw new Error("Chữ ký cấu hình không hợp lệ"); return JSON.parse(v.d); };
+async function layCauHinh(){
+  let cu=null, moi=null, tho=null;
+  try{ cu=await docCH(await lay("cfg")); }catch(e){}
+  try{ const r=await fetch("cau-hinh.json",{cache:"no-store"}); if(r.ok){ tho=await r.json(); moi=await docCH(tho); } }catch(e){ if(!cu&&tho) throw e; }
+  if(moi&&(!cu||moi.so>=cu.so)){ if(!cu||moi.so>cu.so) await ghi("cfg",tho); return moi; } // khong nhan cau hinh cu hon ban da biet
+  if(cu) return cu;
+  throw new Error("Chưa tải được cấu hình app. Kiểm tra mạng rồi mở lại.");
+}
+
+/* ---------- Khoa tren may ---------- */
+const VONG=600000;
+async function layId(){ let id=await lay("id"); if(!id){ id=MM.nn(9); await ghi("id",id); } return id; }
+async function kMay(){ let k=await lay("kMay"); if(!k){ k=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]); await ghi("kMay",k); } return k; } // khong xuat ra duoc
+async function dongKet(v,pin){ const salt=MM.nn(16), kp=await MM.tuMatKhau(pin,salt,VONG); return {salt,vong:VONG,hop:await MM.dong(await kMay(),await MM.dong(kp,MM.J(v),"ldl-pin"),"ldl-may")}; }
+async function moKet(k,pin){ const kp=await MM.tuMatKhau(pin,k.salt,k.vong); return MM.unJ(await MM.mo(kp,await MM.mo(await kMay(),k.hop,"ldl-may"),"ldl-pin")); }
+const kDu=async(goi,id)=>MM.hkdf(MM.un64u(goi.rk),id,"ldl-du-phong");
+const pinYeu=p=>!/^\d{6,12}$/.test(p)?"PIN gồm 6–12 chữ số.":/^(\d)\1+$/.test(p)||"01234567890123456789".includes(p)||"98765432109876543210".includes(p)||/^(\d{2,3})\1+$/.test(p)?"PIN quá dễ đoán (lặp hoặc liên tiếp). Chọn dãy khác.":"";
+const chep=async(t,nut)=>{ let ok=false; try{ await navigator.clipboard.writeText(t); ok=true; }catch(e){ const a=$("ma"); if(a){ a.focus(); a.select(); try{ ok=document.execCommand("copy"); }catch(e2){} } } const c=nut.textContent; nut.textContent=ok?"✓ Đã chép":"Nhấn giữ để chép"; setTimeout(()=>nut.textContent=c,1600); };
+
+let CH=null, ID=null;
+/* ---------- Man hinh kich hoat ---------- */
+async function manKichHoat(lyDo){
+  let cho=await lay("cho"); if(!cho){ cho=await MM.taoDH(); await ghi("cho",cho); }
+  const ma=await MM.maTB(ID,cho.pub);
+  ve(`<p>Thiết bị này chưa được kích hoạt.</p><p id="ld" class="nho"></p>
+  <h2>1. Gửi mã thiết bị cho quản trị</h2><textarea id="ma" rows="3" readonly aria-label="Mã thiết bị"></textarea>
+  <div class="h"><button id="cp">Sao chép mã</button><button id="cs" hidden>Gửi…</button></div>
+  <p class="nho">Số đối chiếu (đọc cho quản trị so lại): <span class="vt" id="vt"></span></p>
+  <h2>2. Dán mã kích hoạt nhận được</h2><textarea id="kh" rows="4" placeholder="LDL-KH.…" autocomplete="off" spellcheck="false" aria-label="Mã kích hoạt"></textarea>
+  <button class="c" id="ok">Kích hoạt</button>`);
+  $("ld").textContent=lyDo||""; $("ma").value=ma; $("vt").textContent=await MM.vanTay(ID,cho.pub);
+  $("cp").onclick=e=>chep(ma,e.target);
+  if(navigator.share){ $("cs").hidden=false; $("cs").onclick=()=>navigator.share({text:ma}).catch(()=>{}); }
+  $("ok").onclick=async()=>{ const n=$("ok"); n.disabled=true; loi("");
+    try{ const goi=await MM.moMaKH($("kh").value,ID,cho.priv,PUB); CH=await layCauHinh();
+      if(goi.akId!==CH.akId) throw new Error("Mã này thuộc bản khóa khác với bản đang đăng. Quản trị cần tải bộ cài mới nhất lên GitHub hoặc cấp lại mã.");
+      await manDatPin(goi,cho.priv); }
+    catch(e){ loi(e.message); n.disabled=false; } };
+}
+async function manDatPin(goi,priv){
+  ve(`<p>✓ Mã hợp lệ. Đặt PIN để mở app trên máy này.</p><form id="f" autocomplete="off"><label>PIN mới (6–12 số)<input class="pin" id="p1" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></label>
+  <label>Nhập lại PIN<input class="pin" id="p2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></label><button class="c" id="ok">Lưu PIN và mở app</button></form><p class="nho">Quên PIN thì phải xin mã kích hoạt mới; dữ liệu trên máy vẫn giữ được.</p>`);
+  $("p1").focus();
+  $("f").onsubmit=async e=>{ e.preventDefault(); const p=$("p1").value, y=pinYeu(p); if(y) return loi(y); if(p!==$("p2").value) return loi("Hai lần nhập PIN không giống nhau.");
+    $("ok").disabled=true; loi("");
+    try{ let ldk=null; const du=await lay("du"), kho=await lay("kho"), kd=await kDu(goi,ID);
+      if(du){ try{ ldk=MM.b64u(await MM.mo(kd,du,"ldl-du")); }catch(x){} }
+      if(kho&&!ldk){ if(!confirm("Trên máy có dữ liệu cũ nhưng mã này không mở được (bộ khóa quản trị đã tạo mới).\nTiếp tục sẽ XÓA dữ liệu cũ trên máy này. Đồng ý?")){ $("ok").disabled=false; return; } await xoa("kho","du"); }
+      if(!ldk) ldk=MM.b64u(MM.nn(32));
+      await ghi("du",await MM.dong(kd,MM.un64u(ldk),"ldl-du"));
+      const v={goi,priv,ldk}; await ghi("ket",await dongKet(v,p)); await xoa("cho","sai"); // khoa bi mat chi con nam trong ket co PIN
+      await chayApp(v,p); }
+    catch(x){ loi(x.message); const n=$("ok"); if(n) n.disabled=false; } };
+}
+/* ---------- Man hinh PIN ---------- */
+const CHO_PHUT=[0,0,0,0,0,1,5,15,60,60], TOI_DA=10;
+async function manPin(){
+  ve(`<form id="f" autocomplete="off"><label for="p">Nhập PIN</label><input class="pin" id="p" type="password" inputmode="numeric" maxlength="12" autocomplete="off"><button class="c" id="ok">Mở app</button></form><button class="l" id="q">Quên PIN</button>`);
+  const p=$("p"), ok=$("ok"); p.focus();
+  const chan=async()=>{ const s=await lay("sai")||{n:0,den:0}, con=Math.ceil((s.den-Date.now())/1000); if(con>0){ ok.disabled=p.disabled=true; loi(`Sai ${s.n} lần. Thử lại sau ${con>=60?Math.ceil(con/60)+" phút":con+" giây"}.`); setTimeout(()=>{ if($("p")===p) chan(); },1000); return true; } if(p.disabled){ ok.disabled=p.disabled=false; loi(""); p.focus(); } return false; };
+  chan();
+  $("q").onclick=async()=>{ if(confirm("Quên PIN: máy này sẽ cần mã kích hoạt mới từ quản trị.\nDữ liệu trên máy vẫn được giữ. Tiếp tục?")){ await xoa("ket","sai"); manKichHoat("Hãy xin mã kích hoạt mới, rồi đặt lại PIN."); } };
+  $("f").onsubmit=async e=>{ e.preventDefault(); if(ok.disabled||!p.value||await chan()) return; ok.disabled=true; loi("Đang mở…");
+    const pin=p.value, s=await lay("sai")||{n:0,den:0}; s.n++; s.den=Date.now()+(CHO_PHUT[s.n]||0)*60000; await ghi("sai",s); // dem truoc khi thu
+    let v=null; try{ v=await moKet(await lay("ket"),pin); }catch(x){}
+    if(!v){ p.value=""; if(s.n>=TOI_DA){ await xoa("ket","sai"); return manKichHoat("Sai PIN 10 lần. Máy đã bị khóa, cần mã kích hoạt mới. Dữ liệu vẫn được giữ."); }
+      ok.disabled=false; if(!(await chan())){ loi(`PIN không đúng. Còn ${TOI_DA-s.n} lần thử.`); p.focus(); } return; }
+    await xoa("sai"); try{ await chayApp(v,pin); }catch(x){ loi(x.message); ok.disabled=false; } };
+}
+/* ---------- Mo app ---------- */
+async function chayApp(v,pin){
+  const o=CH.ds[await MM.tenO(ID)];
+  if(o&&o.so>v.goi.so){ try{ const g=await MM.moMaKH(o.ma,ID,v.priv,PUB); v.goi=g; await ghi("du",await MM.dong(await kDu(g,ID),MM.un64u(v.ldk),"ldl-du")); await ghi("ket",await dongKet(v,pin)); }catch(e){} } // quan tri doi khoa / token -> tu nhan
+  if(v.goi.akId!==CH.akId){ await xoa("ket"); return manKichHoat("Quản trị đã đổi khóa app. Thiết bị này cần mã kích hoạt mới; dữ liệu trên máy vẫn giữ."); }
+  let r; try{ r=await fetch(CH.tep); }catch(e){ throw new Error("Chưa có bản lưu offline. Cần mạng cho lần mở này."); }
+  if(!r.ok) throw new Error("Không tải được tệp app ("+r.status+"). Quản trị kiểm tra lại các tệp đã tải lên GitHub.");
+  const u=new Uint8Array(await r.arrayBuffer()); if(MM.hex(await MM.bam(u))!==CH.sha) throw new Error("Tệp app không khớp chữ ký — không mở. Có thể tải lên thiếu tệp hoặc tệp bị sửa.");
+  const html=MM.td.decode(await MM.mo(MM.un64u(v.goi.ak),u,"ldl-app"));
+  await khoDuLieu(v);
+  document.open(); document.write(html); document.close(); // cua so giu nguyen: localStorage da duoc thay
+  setTimeout(()=>giaoDien(v,pin),0);
+}
+
+/* ================= KHO DU LIEU MA HOA + DONG BO ================= */
+const MANG=["dichLyHistory_v1","hkHoSo_v1"], DON=["aiPromptBox_v1","dichLy_ghiChuKyThuat_v1","xtNamSinh"];
+let S=null, NEN={}, luuHen=null, luuChuoi=Promise.resolve(), LDK=null, baoTT=()=>{}, khiDoi=()=>{};
+const mangCua=t=>{ try{ const a=JSON.parse(t||"[]"); return Array.isArray(a)?a.filter(x=>x&&typeof x==="object"&&x.id!=null):[]; }catch(e){ return []; } };
+const banDo=t=>new Map(mangCua(t).map(x=>[String(x.id),JSON.stringify(x)]));
+function chupNen(){ MANG.forEach(k=>NEN[k]=banDo(S.d[k])); DON.forEach(k=>NEN[k]=S.d[k]); }
+/* So voi lan truoc de biet muc nao moi / sua / xoa. Chay tre nen thay doi tam (bo tu kiem) khong bi tinh. */
+function ghiNhan(){
+  const t=Date.now(); let doi=false;
+  MANG.forEach(k=>{ const m=S.m[k]=S.m[k]||{}, moi=banDo(S.d[k]), cu=NEN[k];
+    moi.forEach((v,id)=>{ if(cu.get(id)!==v){ m[id]=[Math.max(t,(m[id]?m[id][0]:0)+1),0]; doi=true; } });
+    cu.forEach((v,id)=>{ if(!moi.has(id)){ m[id]=[Math.max(t,(m[id]?m[id][0]:0)+1),1]; doi=true; } }); NEN[k]=moi; });
+  DON.forEach(k=>{ if(S.d[k]!==NEN[k]){ S.t[k]=Math.max(t,(S.t[k]||0)+1); NEN[k]=S.d[k]; doi=true; } });
+  if(doi) S.sua=(S.sua||0)+1;
+  return doi;
+}
+function luuKho(){ clearTimeout(luuHen); luuHen=null; const u=MM.J(S); luuChuoi=luuChuoi.then(async()=>ghi("kho",await MM.dong(LDK,u,"ldl-kho"))).then(()=>true,e=>{ baoTT("loi","Không ghi được vào bộ nhớ máy: "+e.message); return false; }); return luuChuoi; }
+function henLuu(){ clearTimeout(luuHen); luuHen=setTimeout(()=>{ const doi=ghiNhan(); luuKho(); if(doi) khiDoi(); },500); }
+async function khoDuLieu(v){
+  LDK=MM.un64u(v.ldk); const k=await lay("kho"); S=k?MM.unJ(await MM.mo(LDK,k,"ldl-kho")):{d:Object.create(null),m:{},t:{},cai:{khoa:15},sua:0,suaDaGui:0};
+  S.d=Object.assign(Object.create(null),S.d);
+  const that=window.localStorage, CU=[...MANG,...DON,"dichLy_lanSaoLuuCuoi","lpGoiGon_v1"];
+  if(!k){ let co=[]; try{ co=CU.filter(x=>that.getItem(x)!==null); }catch(e){}
+    chupNenRong();
+    if(co.length&&confirm("Tìm thấy dữ liệu Lịch Dịch Lý chưa mã hóa của địa chỉ web này trên máy.\nChuyển vào kho mã hóa và xóa bản không mã hóa?")){ co.forEach(x=>S.d[x]=that.getItem(x)); ghiNhan(); if(await luuKho()) co.forEach(x=>that.removeItem(x)); } }
+  chupNen();
+  const tong=()=>Object.keys(S.d).reduce((s,x)=>s+S.d[x].length,0);
+  const gia={ getItem:x=>{ x=String(x); return x in S.d?S.d[x]:null; },
+    setItem:(x,y)=>{ x=String(x); y=String(y); if(tong()-(S.d[x]||"").length+y.length>20000000) throw new DOMException("Hết dung lượng","QuotaExceededError"); if(S.d[x]!==y){ S.d[x]=y; henLuu(); } },
+    removeItem:x=>{ x=String(x); if(x in S.d){ delete S.d[x]; henLuu(); } }, clear:()=>{ S.d=Object.create(null); henLuu(); }, key:i=>Object.keys(S.d)[i]??null, get length(){ return Object.keys(S.d).length; } };
+  Object.defineProperty(window,"localStorage",{value:gia,configurable:false,writable:false});
+}
+function chupNenRong(){ MANG.forEach(k=>NEN[k]=new Map()); DON.forEach(k=>NEN[k]=undefined); }
+
+/* ---------- Gop: moi muc giu ban sua sau cung; muc da xoa giu dau xoa 1 nam ---------- */
+function gop(R){
+  ghiNhan(); // nguoi dung co the vua sua trong luc cho mang
+  let nhan=false, gui=false; const han=Date.now()-365*864e5;
+  MANG.forEach(k=>{ const mL=S.m[k]=S.m[k]||{}, mR=(R.m&&R.m[k])||{}, dL=new Map(mangCua(S.d[k]).map(x=>[String(x.id),x])), dR=new Map(mangCua(R.d&&R.d[k]).map(x=>[String(x.id),x])); let doi=false;
+    new Set([...Object.keys(mL),...Object.keys(mR),...dL.keys(),...dR.keys()]).forEach(id=>{
+      const a=mL[id]||(dL.has(id)?[0,0]:null), b=mR[id]||(dR.has(id)?[0,0]:null); let layR;
+      if(!b) layR=false; else if(!a) layR=true; else if(a[0]!==b[0]) layR=b[0]>a[0]; else { const x=a[1]?"":JSON.stringify(dL.get(id)), y=b[1]?"":JSON.stringify(dR.get(id)); if(x===y) return; layR=y>x; }
+      if(layR){ mL[id]=[b[0],b[1]]; if(b[1]){ if(dL.delete(id)) doi=true; } else if(dR.has(id)){ dL.set(id,dR.get(id)); doi=true; } }
+      else gui=true;
+      if(mL[id]&&mL[id][1]&&mL[id][0]<han) delete mL[id]; });
+    if(doi){ nhan=true; const thoi=x=>+x.taoLuc||+x.ts||0; S.d[k]=JSON.stringify([...dL.values()].sort((x,y)=>thoi(y)-thoi(x))); } });
+  DON.forEach(k=>{ const a=S.t[k]||0, b=(R.t&&R.t[k])||0; if(b>a){ S.t[k]=b; if(R.d[k]===undefined) delete S.d[k]; else S.d[k]=String(R.d[k]); nhan=true; } else if(a>b) gui=true; });
+  chupNen(); return {nhan,gui};
+}
+const goiGui=()=>{ const d={}; [...MANG,...DON].forEach(k=>{ if(S.d[k]!==undefined) d[k]=S.d[k]; }); return {d,m:S.m,t:S.t}; };
+const TEP="du-lieu.enc";
+async function gh(D,duong,o={}){
+  let r; try{ r=await fetch("https://api.github.com/repos/"+D.repo+duong,{cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer",...o,headers:{Authorization:"Bearer "+D.token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",...(o.headers||{})}}); }
+  catch(e){ const x=new Error("Không có mạng"); x.mang=true; throw x; }
+  if(r.status===401) throw new Error("Mã truy cập GitHub (token) hết hạn hoặc đã bị hủy — quản trị cập nhật token mới.");
+  if(r.status===403||r.status===429) throw new Error("GitHub từ chối: token thiếu quyền Contents (Read and write) hoặc gọi quá nhiều lần.");
+  return r;
+}
+let dangDB=null;
+function dongBo(goi){ return dangDB||(dangDB=dongBo1(goi).finally(()=>dangDB=null)); }
+async function dongBo1(goi){
+  const D=goi.dongBo; if(!D) return null; if(luuHen){ ghiNhan(); luuKho(); }
+  let nhanChung=false;
+  for(let lan=0;lan<5;lan++){
+    const l=await gh(D,"/contents/"); let sha=null;
+    if(l.ok){ const ds=await l.json(), f=Array.isArray(ds)&&ds.find(x=>x.name===TEP); if(f) sha=f.sha; } // 404: kho moi, chua co tep
+    else if(l.status===404){ const k=await gh(D,""); if(!k.ok) throw new Error("Không thấy kho dữ liệu "+D.repo+" — kiểm tra tên kho và quyền của token."); }
+    else throw new Error("GitHub báo lỗi "+l.status);
+    const cung=sha&&S.sha===sha&&S.skId===D.sk[0].id; if(cung&&S.sua===S.suaDaGui) return {nhan:nhanChung};
+    let gui=true;
+    if(sha&&!cung){ const b=await gh(D,"/git/blobs/"+sha,{headers:{Accept:"application/vnd.github.raw+json"}}); if(!b.ok) throw new Error("GitHub báo lỗi "+b.status);
+      const h=JSON.parse(await b.text()), khoa=D.sk.find(x=>x.id===h.skId); if(!khoa) throw new Error("Dữ liệu đồng bộ dùng khóa mới — khóa app rồi mở lại để nhận khóa.");
+      const g=gop(MM.unJ(await MM.mo(MM.un64u(khoa.k),MM.un64(h.hop),"ldl-dongbo"))); gui=g.gui||h.skId!==D.sk[0].id; if(g.nhan){ nhanChung=true; luuKho(); } }
+    const so=S.sua, xong=x=>{ S.sha=x; S.skId=D.sk[0].id; S.suaDaGui=so; luuKho(); return {nhan:nhanChung}; };
+    if(!gui) return xong(sha);
+    const hop=JSON.stringify({v:1,skId:D.sk[0].id,hop:MM.b64(await MM.dong(MM.un64u(D.sk[0].k),MM.J(goiGui()),"ldl-dongbo"))});
+    const p=await gh(D,"/contents/"+TEP,{method:"PUT",body:JSON.stringify({message:"Dong bo "+new Date().toISOString(),content:MM.b64(MM.te.encode(hop)),...(sha?{sha}:{})})});
+    if(p.ok) return xong((await p.json()).content.sha); if(p.status!==409&&p.status!==422) throw new Error("GitHub báo lỗi "+p.status+" khi ghi dữ liệu.");
+    await new Promise(k=>setTimeout(k,300+Math.random()*900)); // may khac vua ghi -> doc lai, gop lai
+  }
+  throw new Error("Nhiều máy đang ghi cùng lúc, sẽ thử lại sau.");
+}
+
+/* ================= GIAO DIEN TRONG APP ================= */
+function giaoDien(v,pin0){
+  pin0=null; const goi=v.goi, el=(t,p,...c)=>{ const e=document.createElement(t); Object.assign(e,p||{}); c.forEach(x=>e.append(x)); return e; };
+  window.__LDL_DONGBO=!!goi.dongBo;
+  const st=el("style",{textContent:`#ldlNen{position:fixed;inset:0;background:rgba(30,25,5,.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:12px}#ldlNen[hidden]{display:none}
+#ldlHop{background:#fffdf5;color:#2b2410;border-radius:10px;padding:16px;width:100%;max-width:440px;max-height:90vh;overflow:auto;font:15px/1.5 "Segoe UI",Arial,sans-serif}#ldlHop h3{margin:0 0 8px;color:#1957a6}#ldlHop h4{margin:14px 0 4px}#ldlHop p{margin:4px 0}
+#ldlHop button{min-height:44px;padding:6px 14px;border:1px solid #1957a6;border-radius:6px;background:#fff;color:#1957a6;font:inherit;cursor:pointer;margin:4px 6px 4px 0}#ldlHop button.c{background:#1957a6;color:#fff}
+#ldlHop input,#ldlHop select{font:inherit;padding:8px;border:1px solid #b9ab74;border-radius:6px;min-height:44px;max-width:100%}@media print{#ldlNen,#ldlNut{display:none!important}}`});
+  document.head.append(st,el("link",{rel:"manifest",href:"manifest.webmanifest"}),el("link",{rel:"icon",href:"icon-192.png"}),el("meta",{name:"robots",content:"noindex"}),el("meta",{name:"referrer",content:"no-referrer"}));
+  const nut=el("button",{type:"button",id:"ldlNut",className:"tabbtn",textContent:"🔐",title:"Khóa, PIN và đồng bộ"}); nut.setAttribute("aria-label","Khóa, PIN và đồng bộ");
+  const thanh=document.querySelector(".tabbar"); (thanh||document.body).append(nut); if(!thanh) nut.style.cssText="position:fixed;right:10px;bottom:10px;z-index:8000";
+  // chan bo xu ly tab cua app (nut nay khong phai tab)
+  nut.addEventListener("click",e=>{ e.stopImmediatePropagation(); nen.hidden=false; veTT(); },true);
+  const tt=el("p",{id:"ldlTT"}); tt.setAttribute("role","status"); let cuoi=null, loiDB="";
+  const veTT=()=>{ tt.textContent=!goi.dongBo?"Thiết bị này không được cấp quyền đồng bộ. Dữ liệu chỉ nằm trên máy (đã mã hóa).":loiDB?"⚠ "+loiDB:dangDB?"Đang đồng bộ…":cuoi?"✓ Đồng bộ lúc "+cuoi.toLocaleTimeString("vi-VN"):"Chưa đồng bộ trong phiên này."; nut.textContent=loiDB?"🔐⚠":"🔐"; };
+  baoTT=(l,t)=>{ loiDB=t; veTT(); };
+  const nDB=el("button",{type:"button",className:"c",textContent:"🔄 Đồng bộ ngay",onclick:()=>chay(true)}); nDB.hidden=!goi.dongBo;
+  const sel=el("select"); [[5,"5 phút"],[15,"15 phút"],[30,"30 phút"],[60,"60 phút"]].forEach(([a,b])=>sel.append(el("option",{value:a,textContent:b}))); sel.value=S.cai.khoa; sel.onchange=()=>{ S.cai.khoa=+sel.value; luuKho(); };
+  const oPin=t=>el("input",{type:"password",inputMode:"numeric",maxLength:12,placeholder:t,autocomplete:"off"}), p0=oPin("PIN hiện tại"), p1=oPin("PIN mới"), p2=oPin("Nhập lại PIN mới"), kqP=el("p");
+  const doiPin=el("button",{type:"button",textContent:"Đổi PIN",onclick:async()=>{ const y=pinYeu(p1.value); if(y){ kqP.textContent="⚠ "+y; return; } if(p1.value!==p2.value){ kqP.textContent="⚠ Hai lần nhập PIN mới không giống nhau."; return; } doiPin.disabled=true; kqP.textContent="Đang đổi…";
+    const s=await lay("sai")||{n:0,den:0}; s.n++; s.den=Date.now()+(CHO_PHUT[s.n]||0)*60000; await ghi("sai",s); if(s.n>5) return khoa();
+    try{ const k=await moKet(await lay("ket"),p0.value); await ghi("ket",await dongKet(k,p1.value)); await xoa("sai"); kqP.textContent="✓ Đã đổi PIN."; }catch(e){ kqP.textContent="⚠ PIN hiện tại không đúng."; } p0.value=p1.value=p2.value=""; doiPin.disabled=false; }});
+  const go=el("button",{type:"button",textContent:"Gỡ app khỏi máy này",onclick:async()=>{ if(!confirm("Xóa toàn bộ dữ liệu và kích hoạt trên máy này?\n"+(goi.dongBo?"App sẽ đồng bộ một lần trước khi xóa.":"Máy này KHÔNG đồng bộ: hãy ⬇ Tải file sao lưu trước, nếu không sẽ mất dữ liệu."))) return;
+    if(goi.dongBo){ try{ if(dangDB) await dangDB; await dongBo(goi); }catch(e){ if(!confirm("Chưa đồng bộ được: "+e.message+"\nVẫn xóa? Dữ liệu chưa đồng bộ sẽ mất.")) return; } }
+    dangKhoa=true; clearTimeout(luuHen); await luuChuoi; await xoa("kho","du","ket","cho","sai","kMay","id"); location.reload(); }});
+  const nen=el("div",{id:"ldlNen",hidden:true},el("div",{id:"ldlHop"},el("h3",{textContent:"Khóa và đồng bộ"}),el("p",{textContent:"Thiết bị: "+goi.ten+" • Bản app: "+CH.ban}),
+    el("button",{type:"button",className:"c",textContent:"🔒 Khóa ngay",onclick:()=>khoa()}),el("h4",{textContent:"Đồng bộ"}),tt,nDB,
+    el("h4",{textContent:"Tự khóa khi không dùng"}),sel,el("h4",{textContent:"Đổi PIN"}),p0,p1,p2,el("br"),doiPin,kqP,el("h4",{textContent:"Gỡ thiết bị"}),go,el("br"),el("button",{type:"button",textContent:"Đóng",onclick:()=>nen.hidden=true})));
+  nen.setAttribute("role","dialog"); nen.addEventListener("click",e=>{ if(e.target===nen) nen.hidden=true; }); document.addEventListener("keydown",e=>{ if(e.key==="Escape") nen.hidden=true; }); document.body.append(nen);
+
+  /* tu khoa */
+  let dangKhoa=false, lucCuoi=Date.now();
+  const khoa=async()=>{ if(dangKhoa) return; dangKhoa=true; document.documentElement.style.visibility="hidden"; if(luuHen){ ghiNhan(); luuKho(); } await luuChuoi; location.reload(); };
+  const quaHan=()=>Date.now()-lucCuoi>S.cai.khoa*60000;
+  ["pointerdown","keydown","scroll","input"].forEach(n=>document.addEventListener(n,()=>{ if(quaHan()) khoa(); else lucCuoi=Date.now(); },{capture:true,passive:true}));
+  setInterval(()=>{ if(quaHan()) khoa(); },5000);
+  const xa=()=>{ if(luuHen&&!dangKhoa){ ghiNhan(); luuKho(); } }; window.addEventListener("pagehide",xa);
+  window.addEventListener("pageshow",e=>{ if(e.persisted) khoa(); });
+
+  /* ve lai man hinh sau khi nhan du lieu tu may khac */
+  let choVe=false;
+  const veLai=()=>{ const a=document.activeElement, dl=document.getElementById("historyList"), ban=dl&&[...dl.querySelectorAll(".qh-meta")].some(x=>x.style.display==="block");
+    const dat=(id,k)=>{ const e=document.getElementById(id); if(e&&e!==a) e.value=S.d[k]||""; }; dat("aiPromptBox","aiPromptBox_v1"); dat("techNotes","dichLy_ghiChuKyThuat_v1"); dat("xtNamSinh","xtNamSinh");
+    choVe=!!ban; if(!ban){ try{ window.renderHistoryList&&renderHistoryList(); }catch(e){} } try{ window.hkRenderDanhSach&&hkRenderDanhSach(); }catch(e){} }; // dang mo o ghi chu -> de sau, khong lam mat chu dang go
+  let hen=null, nghi=0;
+  const chay=async()=>{ if(!goi.dongBo||dangKhoa) return; clearTimeout(hen); hen=null; if(dangDB){ hen=setTimeout(chay,5000); return; } nDB.disabled=true; const pr=dongBo(goi); veTT();
+    try{ const r=await pr; loiDB=""; cuoi=new Date(); nghi=0; if(r&&r.nhan) veLai(); }catch(e){ loiDB=e.message; nghi=Math.min(nghi+1,5); hen=setTimeout(chay,30000*2**nghi); } nDB.disabled=false; veTT(); };
+  khiDoi=()=>{ if(goi.dongBo&&!nghi){ clearTimeout(hen); hen=setTimeout(chay,8000); } };
+  document.addEventListener("visibilitychange",()=>{ if(document.hidden) xa(); else if(quaHan()) khoa(); else chay(); });
+  window.addEventListener("online",()=>{ nghi=0; chay(); });
+  setInterval(()=>{ if(choVe) veLai(); if(!document.hidden&&!nghi) chay(); },180000);
+  chay(); veTT();
+  if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
+}
+
+/* ================= KHOI DONG ================= */
+async function batDau(){
+  if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+  ID=await layId(); CH=await layCauHinh();
+  const ket=await lay("ket");
+  if(CH.thuHoi.includes(await MM.tenO(ID))){ if(ket) await xoa("ket","cho","sai"); return manKichHoat("Quyền dùng app trên thiết bị này đã bị quản trị thu hồi."); }
+  return ket?manPin():manKichHoat("");
+}
+const mo1=()=>batDau().catch(e=>{ ve("<p>Chưa mở được app.</p><button class='c' id='tl'>Thử lại</button>"); loi(e.message); $("tl").onclick=()=>location.reload(); });
+if(navigator.locks) navigator.locks.request(DB_TEN,{ifAvailable:true},k=>{ if(!k){ ve("<p>App đang mở ở một tab khác. Hãy dùng tab đó, hoặc đóng nó rồi bấm Thử lại.</p><button class='c' id='tl'>Thử lại</button>"); $("tl").onclick=()=>location.reload(); return; } mo1(); return new Promise(()=>{}); }); // hai tab cung ghi se de len nhau
+else mo1();
+})();
+</script></body></html>
